@@ -11,7 +11,9 @@ from langchain_core.messages import (
     SystemMessage,
 )
 from langchain_core.outputs import ChatResult
+from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import BaseTool
+from pydantic import BaseModel
 
 from langchain_huggingface.chat_models import (  # type: ignore[import]
     ChatHuggingFace,
@@ -461,3 +463,49 @@ def test_init_chat_model_huggingface() -> None:
         # The important part is that the code path doesn't raise ValidationError
         # about missing 'llm' field, which was the original bug
         pytest.skip(f"Skipping test due to model download/initialization error: {e}")
+
+
+class Person(BaseModel):
+    name: str
+    age: int
+
+
+@pytest.mark.parametrize("method", ["json_schema", "json_mode"])
+def test_structured_output_pydantic_json_methods(
+    chat_hugging_face: Any, method: str
+) -> None:
+    message = AIMessage(content='{"name": "Ada", "age": 36}')
+    with patch.object(
+        ChatHuggingFace, "bind", return_value=RunnableLambda(lambda _: message)
+    ):
+        result = chat_hugging_face.with_structured_output(Person, method=method).invoke(
+            "Who?"
+        )
+    assert isinstance(result, Person)
+    assert result.name == "Ada"
+    assert result.age == 36
+
+
+def test_structured_output_pydantic_function_calling(chat_hugging_face: Any) -> None:
+    message = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "Person",
+                "args": {"name": "Ada", "age": 36},
+                "id": "call_1",
+                "type": "tool_call",
+            }
+        ],
+    )
+    with patch.object(
+        ChatHuggingFace,
+        "bind_tools",
+        return_value=RunnableLambda(lambda _: message),
+    ):
+        result = chat_hugging_face.with_structured_output(
+            Person, method="function_calling"
+        ).invoke("Who?")
+    assert isinstance(result, Person)
+    assert result.name == "Ada"
+    assert result.age == 36
